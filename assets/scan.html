@@ -1,0 +1,113 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #0b0b0b; color: #eee;
+    font: 14px system-ui, -apple-system, "Noto Sans SC", sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  #v { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  #frame {
+    position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%);
+    width: 64vw; max-width: 300px; aspect-ratio: 1 / 1; border-radius: 22px;
+    box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 0 0 9999px rgba(0,0,0,.5);
+    pointer-events: none;
+  }
+  #hint {
+    position: fixed; left: 0; right: 0;
+    bottom: calc(28px + env(safe-area-inset-bottom));
+    text-align: center; font-size: 13px; line-height: 1.6; color: #d0d0d0; padding: 0 26px;
+  }
+  #cancel {
+    position: fixed; top: calc(16px + env(safe-area-inset-top)); left: 16px;
+    padding: 8px 18px; border-radius: 999px; font-size: 14px;
+    background: rgba(255,255,255,.16); color: #fff; border: 0;
+  }
+</style>
+</head>
+<body>
+  <video id="v" playsinline autoplay muted></video>
+  <div id="frame"></div>
+  <div id="hint">正在打开摄像头…</div>
+  <button id="cancel">取消</button>
+
+  <script>/*__JSQR__*/</script>
+
+  <script>
+  (function () {
+    var v = document.getElementById('v');
+    var hint = document.getElementById('hint');
+    var canvas = document.createElement('canvas');
+    var ctx = canvas.getContext('2d', { willReadFrequently: true });
+    var running = true, sent = false;
+
+    function stopCamera() {
+      try {
+        if (v.srcObject) v.srcObject.getTracks().forEach(function (t) { t.stop(); });
+      } catch (e) {}
+    }
+
+    function finish(text) {
+      if (sent) return;
+      sent = true; running = false;
+      hint.textContent = '已识别二维码，正在打开链接…';
+      stopCamera();
+      location.href = 'zcode-shell://scan?u=' + encodeURIComponent(text);
+    }
+
+    document.getElementById('cancel').addEventListener('click', function () {
+      running = false;
+      stopCamera();
+      location.href = 'zcode-shell://cancel';
+    });
+    window.addEventListener('pagehide', function () {
+      running = false;
+      stopCamera();
+    });
+
+    function loop() {
+      if (!running) return;
+      if (v.readyState >= 2 && v.videoWidth > 0 && typeof jsQR === 'function') {
+        var w = Math.min(720, v.videoWidth);
+        var h = Math.round(v.videoHeight * w / v.videoWidth);
+        canvas.width = w; canvas.height = h;
+        ctx.drawImage(v, 0, 0, w, h);
+        var img = ctx.getImageData(0, 0, w, h);
+        var code = jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+        if (code && code.data) { finish(code.data); return; }
+      }
+      setTimeout(loop, 150);
+    }
+
+    var constraints = {
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+    };
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      hint.textContent = '当前环境不支持摄像头，请改用「粘贴链接」';
+      return;
+    }
+
+    navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
+      if (!running) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        return;
+      }
+      v.srcObject = stream;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+      hint.textContent = '对准电脑上「移动端远程控制」里的二维码';
+      loop();
+    }).catch(function (e) {
+      hint.textContent = '无法打开摄像头（' + (e && e.name ? e.name : e) + '），请改用「粘贴链接」';
+    });
+  })();
+  </script>
+</body>
+</html>

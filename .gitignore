@@ -1,0 +1,19 @@
+# build output
+build/
+*.idsig
+*.apk
+
+# signing material - never commit
+keystore/
+*.keystore
+*.jks
+
+# editor / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store
+
+# local preview renders
+icon-preview/
