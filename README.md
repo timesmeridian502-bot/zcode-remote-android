@@ -1,62 +1,62 @@
 # ZCode Remote for Android
 
-把 ZCode 桌面端的「移动端远程控制」网页，装进一个轻量的原生 Android 壳里。
-扫描桌面端二维码即可在手机上打开当前工作区，不必每次手动找浏览器标签。
+Wraps the ZCode desktop app's "Mobile Remote Control" web page in a lightweight native Android shell.
+Scan the QR code on the desktop to open the current workspace on your phone—no more hunting for the browser tab.
 
-> 非官方项目。ZCode 桌面端、网页远程控制服务及其名称、标识均归其所有者。
-> 本仓库只提供一个访问壳，不修改、不代理、不绕过官方登录与配对流程。
+> Unofficial project. ZCode desktop, the web remote-control service, and their names and logos belong to their respective owners.
+> This repository provides only a viewer shell and does not modify, proxy, or bypass the official login and pairing flow.
 
-## 它解决什么问题
+## What problem it solves
 
-ZCode 桌面端的远程控制本质是一个网页（`zcode.z.ai/remote/v4`）。用手机浏览器打开有几个实际麻烦：
+ZCode desktop's remote control is essentially a web page (`zcode.z.ai/remote/v4`). Opening it in a mobile browser has a few practical annoyances:
 
-- 切到后台一会儿，标签页被系统回收，回来要重新加载整页
-- 地址栏和浏览器工具栏占掉一块屏幕
-- 每次都要回到聊天记录里翻那条链接
+- Switch away for a while and the tab gets reclaimed by the system; coming back means reloading the whole page
+- The address bar and browser toolbars eat up screen space
+- Every time you have to dig the link out of your chat history
 
-这个 App 做的事很小：一个持久化的 WebView、全屏显示、记住最近一次远程链接，并把桌面端的二维码直接扫进来。
+This app does very little: a persistent WebView, full-screen display, remembering the most recent remote link, and scanning the desktop QR code directly.
 
-## 功能
+## Features
 
-- **扫码连接**：调用系统相机扫描桌面端「移动端远程控制」面板中的二维码
-- **粘贴链接**：手动粘贴桌面端「复制链接」得到的地址
-- **分享进入**：在微信 / QQ 里把远程链接分享给本 App 直接打开
-- **持久化会话**：WebView 使用独立数据目录，登录状态、网页缓存、Cookie 都保留
-- **会话恢复**：被系统回收后恢复最后停留的页面与导航状态；渲染进程重建时回到当前连接
-- **切回诊断**：菜单中查看最近 20 条本机前后台 / 重建事件，区分「App 重载」与「网页内部重连」
-- **断线兜底**：网络错误显示重试页，支持一键重新连接
-- **前台常亮**：运行任务时不因锁屏断开连接
+- **Scan to connect**: use the system camera to scan the QR code in the desktop's "Mobile Remote Control" panel
+- **Paste link**: manually paste the address from "Copy Link" on the desktop
+- **Share to open**: share a remote link from WeChat / QQ to this app to open it directly
+- **Persistent session**: WebView uses its own data directory; login state, web cache and cookies are kept
+- **Session restore**: restores the last page and navigation state after the system reclaims the app; a rebuilt renderer returns to the current connection
+- **Switch-back diagnostics**: view the last 20 local foreground/background and recreation events from the menu to tell "app reload" apart from "in-page reconnect"
+- **Offline fallback**: shows a retry screen on network errors with one-tap reconnect
+- **Keep screen on**: keeps the screen awake so long-running tasks don't drop when the screen locks
 
-## 环境要求
+## Requirements
 
-- Android 8.0（API 26）及以上
-- 桌面端 ZCode 已登录，并在「移动端远程控制」中开启远程控制
-- 手机与电脑登录同一账号
+- Android 8.0 (API 26) or later
+- ZCode desktop logged in with remote control enabled under "Mobile Remote Control"
+- The phone and computer are logged into the same account
 
-## 安装
+## Installation
 
-1. 从 [Releases](../../releases) 下载最新的 `ZCode-remote-vX.Y.apk`
-2. 在手机上安装。首次安装需要允许文件管理器 / 浏览器「安装未知来源应用」
-3. APK 使用自签名证书，不是从应用商店分发的版本
+1. Download the latest `ZCode-remote-vX.Y.apk` from [Releases](../../releases)
+2. Install it on your phone. First-time installs require allowing "Install unknown apps" for your file manager / browser
+3. The APK is self-signed, not distributed via an app store
 
-## 使用
+## Usage
 
-1. 电脑上打开 ZCode →「移动端远程控制」
-2. 如果之前用浏览器连过，先点「停止」，否则同一个远程连接会被占用
-3. 手机打开 App → 点右上角「扫码」→ 对准电脑上的二维码
-4. 若相机不可用，点「粘贴链接」，把电脑上「复制链接」的内容粘进去
+1. Open ZCode on your computer → "Mobile Remote Control"
+2. If you connected with a browser before, click "Stop" first, otherwise the same remote connection stays occupied
+3. Open the app on your phone → tap "扫码" (Scan) in the top-right corner → aim at the QR code on the computer
+4. If the camera is unavailable, tap "粘贴链接" (Paste Link) and paste what "Copy Link" on the computer gave you
 
-## 关于延迟
+## About latency
 
-这个壳**不会降低网络往返延迟**。连接仍然经过 ZCode 官方中继：
+This shell does **not** reduce network round-trip latency. The connection still goes through ZCode's official relay:
 
-- 它省掉的是「浏览器标签被回收 → 重新加载页面」和「手动找链接」的开销
-- 真正的网络延迟取决于手机到中继服务器的链路质量
-- 如果手机开着 VPN / 加速器，先关掉，绕路通常比直连慢得多
+- What it saves is the overhead of "browser tab reclaimed → page reload" and "hunting for the link manually"
+- Real network latency depends on the link quality between your phone and the relay server
+- If your phone has a VPN / accelerator on, turn it off first; detours are usually much slower than a direct connection
 
-## 从源码构建
+## Building from source
 
-不需要 Gradle，直接调用 Android SDK 的命令行工具：
+No Gradle required—just the Android SDK command-line tools:
 
 ```bat
 set ANDROID_SDK_ROOT=C:\path\to\android-sdk
@@ -64,52 +64,52 @@ set JAVA_HOME=C:\path\to\jdk-17
 build.bat
 ```
 
-依赖：
+Dependencies:
 
 - JDK 17
 - Android SDK Platform 34
 - Android SDK Build-Tools 34.0.0
 
-产物在 `build\ZCode-remote.apk`。
+The output is `build\ZCode-remote.apk`.
 
-首次构建会自动生成 `keystore\zcode.keystore`（演示用口令，见 `build.bat`）。
-**正式分发请换成你自己的密钥，并把口令从脚本里拿掉**——这个 keystore 只是为了让构建开箱即用。
+The first build auto-generates `keystore\zcode.keystore` (demo password, see `build.bat`).
+**For a real distribution, use your own key and remove the password from the script**—that keystore exists only so the build works out of the box.
 
-## 链接校验
+## Link validation
 
-`RemoteLink.java` 只接受同时满足以下条件的地址：
+`RemoteLink.java` accepts an address only if all of the following hold:
 
-- 协议为 `https`，主机名精确等于 `zcode.z.ai`，没有 userinfo，端口为默认 443
-- 路径精确为 `/remote/v4` 或 `/remote/v3`（允许结尾斜杠）
-- 查询串中存在且仅存在一个非空的 `sid` 参数
+- Scheme is `https`, host is exactly `zcode.z.ai`, no userinfo, default port 443
+- Path is exactly `/remote/v4` or `/remote/v3` (trailing slash allowed)
+- The query contains exactly one non-empty `sid` parameter
 
-它**不检查** `hash`、`t` 这类参数是否有效——那是服务端和官方网页的职责。
-早期版本曾自行要求这些参数，导致官方二维码被误判为非法，现已修正。
+It **does not validate** parameters like `hash` or `t`—that is the job of the server and the official web page.
+Earlier versions required these parameters and wrongly rejected official QR codes; that has been fixed.
 
-`tests/RemoteLinkTest.java` 覆盖了真实 v4 链接、缺少或重复 `sid`、伪造域名、端口异常等用例，可直接用 JDK 运行。
+`tests/RemoteLinkTest.java` covers real v4 links, missing or duplicated `sid`, spoofed domains, bad ports, and more; it runs directly with a JDK.
 
-## 目录结构
+## Project layout
 
 ```
-AndroidManifest.xml          清单：权限、launcher、链接与分享入口
-assets/scan.html             本地扫码页（摄像头预览 + 解码循环）
-assets/jsqr.js               jsQR 1.4.0，Apache-2.0
-src/.../MainActivity.java    WebView 壳、菜单、权限、错误重试
-src/.../RemoteLink.java      远程链接校验
-tests/RemoteLinkTest.java    校验规则回归测试
-res/                         图标与主题
-tools/IconGen.java           图标资源生成器
-build.bat                    aapt2 + javac + d8 + apksigner 构建
+AndroidManifest.xml          Manifest: permissions, launcher, link & share entry points
+assets/scan.html             Local scanner page (camera preview + decode loop)
+assets/jsqr.js               jsQR 1.4.0, Apache-2.0
+src/.../MainActivity.java    WebView shell, menu, permissions, error retry
+src/.../RemoteLink.java      Remote link validation
+tests/RemoteLinkTest.java    Validation regression tests
+res/                         Icons and theme
+tools/IconGen.java           Icon asset generator
+build.bat                    aapt2 + javac + d8 + apksigner build
 ```
 
-## 隐私
+## Privacy
 
-- App 不收集、不上传任何数据，没有统计 SDK
-- 远程链接、登录凭据只保存在本机应用私有目录
-- 相机权限仅在主动扫码时申请，且只授予本地扫码页，不授予远程网页
-- 明文流量被禁用，TLS 证书错误不会放行
+- The app collects and uploads nothing; no analytics SDK
+- Remote links and login credentials stay in the app's private directory on the device
+- Camera permission is requested only when you scan and granted only to the local scanner page, never to the remote web page
+- Cleartext traffic is disabled; TLS certificate errors are never bypassed
 
-## 许可
+## License
 
-本仓库代码使用 MIT，见 [LICENSE](LICENSE)。
-第三方组件见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+Code in this repository is MIT-licensed, see [LICENSE](LICENSE).
+Third-party components are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
