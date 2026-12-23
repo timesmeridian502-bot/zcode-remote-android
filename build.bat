@@ -55,7 +55,7 @@ echo [2/7] aapt2 link
   --manifest "%PROJ%AndroidManifest.xml" -R "%OUT%\res.zip" -A "%PROJ%assets" ^
   --java "%OUT%\gen" --auto-add-overlay ^
   --min-sdk-version 26 --target-sdk-version 34 ^
-  --version-code 3 --version-name 1.2 || exit /b 1
+  --version-code 6 --version-name 1.5 || exit /b 1
 
 echo [3/7] javac
 javac -encoding UTF-8 --release 11 -nowarn -classpath "%PLATFORM%" -d "%OUT%\classes" ^

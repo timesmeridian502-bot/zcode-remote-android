@@ -50,6 +50,10 @@ public class MainActivity extends Activity {
 
     private static final String PREF = "zcode_shell";
     private static final String KEY_URL = "remote_url";
+    private static final String KEY_WEB_STATE = "web_state";
+    private static final String KEY_LAST_URL = "last_url";
+    private static final String KEY_INCOMING_URL = "incoming_url";
+    private static final String KEY_RESUME_TRACE = "resume_trace";
     private static final int REQ_FILE = 1001;
     private static final int REQ_CAMERA = 1002;
 
@@ -62,11 +66,42 @@ public class MainActivity extends Activity {
     private TextView chip;
     private ValueCallback<Uri[]> fileCallback;
     private String startUrl;
+    private String handledIncomingUrl;
     private boolean scanning = false;
+    /** 从被回收状态恢复时不显示启动页和进度条，避免视觉上的“重新打开”。 */
+    private boolean resumingSession = false;
+    private boolean started;
+    private boolean resumed;
+    private boolean retryAfterError;
+    private boolean triedRendererRecovery;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable rendererRecovery = new Runnable() {
+        @Override public void run() {
+            if (!started || web != null || isFinishing() || isDestroyed()) return;
+            createWebView();
+            if (startUrl == null) {
+                showMenu();
+            } else if (triedRendererRecovery) {
+                showError(false);
+            } else {
+                triedRendererRecovery = true;
+                recordTrace("重建网页渲染器");
+                openRemote(true);
+            }
+        }
+    };
+    private final Runnable initialMenu = new Runnable() {
+        @Override public void run() { if (started && startUrl == null && !scanning) showMenu(); }
+    };
+    private final Runnable splashTimeout = new Runnable() {
+        @Override public void run() { hideSplash(); }
+    };
     private final Runnable autoRetry = new Runnable() {
-        @Override public void run() { if (errorPanel.getVisibility() == View.VISIBLE) reload(); }
+        @Override public void run() {
+            if (resumed && web != null && retryAfterError
+                    && errorPanel.getVisibility() == View.VISIBLE) openRemote(false);
+        }
     };
 
     @Override
@@ -80,11 +115,7 @@ public class MainActivity extends Activity {
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        web = new WebView(this);
-        web.setBackgroundColor(0xFF161616);
-        configureWebView();
-        root.addView(web, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        createWebView();
 
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
@@ -104,32 +135,62 @@ public class MainActivity extends Activity {
 
         setContentView(root);
 
-        startUrl = resolveUrl();
+        recordTrace(state == null ? "创建 Activity" : "重建 Activity");
+        handledIncomingUrl = state == null ? null : state.getString(KEY_INCOMING_URL);
+        String incoming = extractFromIntent(getIntent());
+        boolean newIncoming = incoming != null && !incoming.equals(handledIncomingUrl);
+        startUrl = savedUrl();
+        if (newIncoming) {
+            handledIncomingUrl = incoming;
+            startUrl = incoming;
+            saveUrl(incoming);
+        }
+
+        // 只恢复同一条已选中的连接；旧的启动 Intent 不能覆盖之后的扫码结果。
+        boolean restoredState = false;
+        if (state != null && !newIncoming && startUrl != null
+                && startUrl.equals(state.getString(KEY_LAST_URL))) {
+            Bundle webState = state.getBundle(KEY_WEB_STATE);
+            if (webState != null) {
+                try {
+                    resumingSession = true;
+                    android.webkit.WebBackForwardList history = web.restoreState(webState);
+                    restoredState = history != null && history.getCurrentItem() != null
+                            && startUrl.equals(history.getCurrentItem().getUrl());
+                    if (!restoredState) web.stopLoading();
+                } catch (Exception ignored) { }
+            }
+        }
+
         if (startUrl == null) {
             hideSplash();
-            ui.postDelayed(new Runnable() {
-                @Override public void run() { showMenu(); }
-            }, 350);
+            bar.setVisibility(View.GONE);
+        } else if (restoredState) {
+            recordTrace("恢复网页导航状态");
+            hideSplash();
+            bar.setVisibility(View.GONE);
         } else {
-            web.loadUrl(startUrl);
-            ui.postDelayed(new Runnable() {
-                @Override public void run() { hideSplash(); }
-            }, 8000);
+            openRemote(state != null && !newIncoming);
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (handledIncomingUrl != null) outState.putString(KEY_INCOMING_URL, handledIncomingUrl);
+        if (startUrl != null) outState.putString(KEY_LAST_URL, startUrl);
+        try {
+            if (web != null && !scanning && startUrl != null && startUrl.equals(web.getUrl())) {
+                Bundle webState = new Bundle();
+                if (web.saveState(webState) != null) outState.putBundle(KEY_WEB_STATE, webState);
+            }
+        } catch (Exception ignored) { }
     }
 
     // ---------------------------------------------------------------- 链接来源
 
-    /** 优先使用分享/打开方式传入的链接，其次用上次保存的；都没有则返回 null。 */
-    private String resolveUrl() {
-        Intent in = getIntent();
-        String fromIntent = extractFromIntent(in);
-        if (fromIntent != null) {
-            saveUrl(fromIntent);
-            return fromIntent;
-        }
-        SharedPreferences sp = getSharedPreferences(PREF, MODE_PRIVATE);
-        String saved = sp.getString(KEY_URL, null);
+    private String savedUrl() {
+        String saved = getSharedPreferences(PREF, MODE_PRIVATE).getString(KEY_URL, null);
         return RemoteLink.isValid(saved) ? saved : null;
     }
 
@@ -154,23 +215,50 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         String u = extractFromIntent(intent);
-        if (u != null) loadRemote(u);
+        if (u == null) return;
+        handledIncomingUrl = u;
+        if (u.equals(startUrl) && web != null && !scanning
+                && errorPanel.getVisibility() != View.VISIBLE) return;
+        loadRemote(u);
     }
 
     private void loadRemote(String url) {
-        ui.removeCallbacks(autoRetry);
+        triedRendererRecovery = false;
+        if (!url.equals(startUrl)) saveUrl(url);
+        startUrl = url;
+        openRemote(false);
+    }
+
+    private void openRemote(boolean recovering) {
+        cancelLoadCallbacks();
+        if (web == null || startUrl == null) return;
         scanning = false;
+        resumingSession = recovering;
         chip.setVisibility(View.VISIBLE);
         errorPanel.setVisibility(View.GONE);
-        saveUrl(url);
-        startUrl = url;
-        showSplash();
-        web.loadUrl(url);
+        if (recovering) {
+            hideSplash();
+            bar.setVisibility(View.GONE);
+        } else {
+            showSplash();
+            bar.setVisibility(View.VISIBLE);
+            ui.postDelayed(splashTimeout, 8000);
+        }
+        recordTrace("App 请求加载网页");
+        web.loadUrl(startUrl);
     }
+
+    private void cancelLoadCallbacks() {
+        ui.removeCallbacks(autoRetry);
+        ui.removeCallbacks(initialMenu);
+        ui.removeCallbacks(splashTimeout);
+    }
+
 
     private void leaveScanner() {
         scanning = false;
         chip.setVisibility(View.VISIBLE);
+        if (web == null) return;
         web.stopLoading();
         if (startUrl != null) {
             loadRemote(startUrl);
@@ -187,7 +275,8 @@ public class MainActivity extends Activity {
         final String[] items = new String[]{
                 "扫码连接（对准电脑上的二维码）",
                 "粘贴远程链接",
-                startUrl == null ? "重新加载缓存地址" : "重新加载当前页面"
+                startUrl == null ? "重新加载缓存地址" : "重新加载当前页面",
+                "切回诊断"
         };
         new AlertDialog.Builder(this)
                 .setTitle("连接桌面端")
@@ -195,10 +284,35 @@ public class MainActivity extends Activity {
                     @Override public void onClick(DialogInterface d, int which) {
                         if (which == 0) startScan();
                         else if (which == 1) askUrl();
-                        else reload();
+                        else if (which == 2) reload();
+                        else showResumeTrace();
                     }
                 })
                 .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void recordTrace(String event) {
+        SharedPreferences sp = getSharedPreferences(PREF, MODE_PRIVATE);
+        String recent = sp.getString(KEY_RESUME_TRACE, "");
+        String time = android.text.format.DateFormat.format("MM-dd HH:mm:ss", System.currentTimeMillis()).toString();
+        String[] lines = recent.split("\n");
+        StringBuilder text = new StringBuilder();
+        for (int i = Math.max(0, lines.length - 19); i < lines.length; i++) {
+            if (!lines[i].isEmpty()) text.append(lines[i]).append('\n');
+        }
+        text.append(time).append("  ").append(event);
+        sp.edit().putString(KEY_RESUME_TRACE, text.toString()).apply();
+    }
+
+    private void showResumeTrace() {
+        String recent = getSharedPreferences(PREF, MODE_PRIVATE).getString(KEY_RESUME_TRACE, "");
+        new AlertDialog.Builder(this)
+                .setTitle("切回诊断")
+                .setMessage("仅保留最近 20 条事件，旧到新，只在本机显示。\n"
+                        + "如果出现加载画面却没有重建或主页面导航，可能是网页内部重连。\n\n"
+                        + recent)
+                .setPositiveButton("关闭", null)
                 .show();
     }
 
@@ -212,10 +326,11 @@ public class MainActivity extends Activity {
 
     private void loadScanner() {
         try {
+            if (web == null) return;
             String html = readAsset("scan.html");
             String js = readAsset("jsqr.js");
             html = html.replace("/*__JSQR__*/", js);
-            ui.removeCallbacks(autoRetry);
+            cancelLoadCallbacks();
             scanning = true;
             chip.setVisibility(View.GONE);
             bar.setVisibility(View.GONE);
@@ -291,6 +406,14 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- WebView
 
+    private void createWebView() {
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF161616);
+        configureWebView();
+        root.addView(web, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
     private void configureWebView() {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -320,6 +443,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                if (v != web) return true;
                 Uri uri = req.getUrl();
                 if ("zcode-shell".equals(uri.getScheme()) && !req.isForMainFrame()) return true;
                 return handleUrl(uri);
@@ -327,24 +451,39 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                return handleUrl(Uri.parse(url));
+                return v != web || handleUrl(Uri.parse(url));
             }
 
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
-                bar.setVisibility(View.VISIBLE);
+                if (v != web) return;
+                if (!scanning) recordTrace("主页面开始导航");
+                if (!resumingSession) bar.setVisibility(View.VISIBLE);
                 errorPanel.setVisibility(View.GONE);
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
+                if (v != web || !url.equals(v.getUrl())) return;
+                ui.removeCallbacks(splashTimeout);
                 bar.setVisibility(View.GONE);
+                resumingSession = false;
+                if (!scanning) recordTrace("主页面加载结束");
                 hideSplash();
             }
 
             @Override
+            public void onPageCommitVisible(WebView v, String url) {
+                if (v == web && errorPanel.getVisibility() != View.VISIBLE
+                        && RemoteLink.isValid(url)) triedRendererRecovery = false;
+            }
+
+            @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
-                if (req.isForMainFrame() && !scanning) showError();
+                if (v == web && req.isForMainFrame() && !scanning) {
+                    recordTrace("主页面加载失败");
+                    showError(true);
+                }
             }
 
             @Override
@@ -354,21 +493,18 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
-                ui.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        root.removeView(web);
-                        web.destroy();
-                        web = new WebView(MainActivity.this);
-                        web.setBackgroundColor(0xFF161616);
-                        configureWebView();
-                        root.addView(web, 0, new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                        scanning = false;
-                        chip.setVisibility(View.VISIBLE);
-                        if (startUrl != null) loadRemote(startUrl);
-                        else showMenu();
-                    }
-                }, 300);
+                if (v != web) return true;
+                recordTrace(d.didCrash() ? "网页渲染进程崩溃" : "网页渲染进程退出");
+                cancelLoadCallbacks();
+                // 已退出的 WebView 不能再使用。仅在前台重建，并始终使用最新选择的链接。
+                web = null;
+                root.removeView(v);
+                v.destroy();
+                scanning = false;
+                chip.setVisibility(View.VISIBLE);
+                hideSplash();
+                bar.setVisibility(View.GONE);
+                if (started) ui.post(rendererRecovery);
                 return true;
             }
         });
@@ -376,15 +512,22 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView v, int p) {
+                if (v != web) return;
                 bar.setProgress(p);
-                bar.setVisibility(p >= 100 ? View.GONE : View.VISIBLE);
+                if (p >= 100) {
+                    bar.setVisibility(View.GONE);
+                } else if (!resumingSession) {
+                    bar.setVisibility(View.VISIBLE);
+                }
             }
 
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
+                final WebView requester = web;
                 ui.post(new Runnable() {
                     @Override public void run() {
-                        if (scanning && isScannerOrigin(request.getOrigin())
+                        if (requester != null && requester == web && resumed && scanning
+                                && isScannerOrigin(request.getOrigin())
                                 && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                                 && java.util.Arrays.asList(request.getResources())
                                         .contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
@@ -618,14 +761,19 @@ public class MainActivity extends Activity {
         loadRemote(startUrl);
     }
 
-    private void showError() {
+    private void showError(boolean automaticRetry) {
+        cancelLoadCallbacks();
+        retryAfterError = automaticRetry;
         bar.setVisibility(View.GONE);
         hideSplash();
         errorPanel.setVisibility(View.VISIBLE);
-        errorText.setText("连不上 " + (startUrl == null ? "桌面端" : Uri.parse(startUrl).getHost())
-                + "\n检查手机网络后重试；链接失效时请扫码或粘贴电脑上的新链接。");
-        ui.removeCallbacks(autoRetry);
-        ui.postDelayed(autoRetry, 5000);
+        if (automaticRetry) {
+            errorText.setText("连不上 " + (startUrl == null ? "桌面端" : Uri.parse(startUrl).getHost())
+                    + "\n检查手机网络后重试；链接失效时请扫码或粘贴电脑上的新链接。");
+            if (resumed) ui.postDelayed(autoRetry, 5000);
+        } else {
+            errorText.setText("网页渲染器连续退出，请点「重试」。");
+        }
     }
 
     private void showSplash() { splash.setVisibility(View.VISIBLE); }
@@ -645,7 +793,7 @@ public class MainActivity extends Activity {
             reload();
             return;
         }
-        if (web.canGoBack()) {
+        if (web != null && web.canGoBack()) {
             web.goBack();
         } else if (startUrl == null) {
             showMenu();
@@ -655,24 +803,61 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        recordTrace("回到前台");
+        if (web == null) ui.post(rendererRecovery);
+        else if (startUrl == null && !scanning) ui.postDelayed(initialMenu, 350);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (web != null) web.onResume();
+        if (scanning) {
+            // 后台期间摄像头已停止，回前台重新打开扫码页恢复预览。
+            loadScanner();
+        } else if (retryAfterError && web != null
+                && errorPanel.getVisibility() == View.VISIBLE) {
+            // 错误面板还在时，回前台继续自动重试。
+            ui.removeCallbacks(autoRetry);
+            ui.postDelayed(autoRetry, 5000);
+        }
     }
 
     @Override
     protected void onPause() {
-        super.onPause();
+        resumed = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ui.removeCallbacks(autoRetry);
+        if (scanning && web != null) {
+            // 让本地扫码页收到 pagehide，停掉摄像头；不触碰远程页面的 onPause。
+            web.evaluateJavascript(
+                    "window.dispatchEvent(new Event('pagehide'))", null);
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        ui.removeCallbacks(initialMenu);
+        ui.removeCallbacks(rendererRecovery);
+        recordTrace("进入后台");
+        super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
         if (web != null) {
-            root.removeView(web);
-            web.destroy();
+            WebView old = web;
+            web = null;
+            root.removeView(old);
+            old.destroy();
         }
         super.onDestroy();
     }
