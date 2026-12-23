@@ -43,8 +43,8 @@ This app does very little: a persistent WebView, full-screen display, rememberin
 
 1. Open ZCode on your computer → "Mobile Remote Control"
 2. If you connected with a browser before, click "Stop" first, otherwise the same remote connection stays occupied
-3. Open the app on your phone → tap "扫码" (Scan) in the top-right corner → aim at the QR code on the computer
-4. If the camera is unavailable, tap "粘贴链接" (Paste Link) and paste what "Copy Link" on the computer gave you
+3. Open the app on your phone → tap "Scan" in the top-right corner → aim at the QR code on the computer
+4. If the camera is unavailable, tap "Paste Link" and paste the address from "Copy Link" on the computer
 
 ## About latency
 
